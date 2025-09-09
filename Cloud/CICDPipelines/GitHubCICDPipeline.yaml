@@ -1,0 +1,95 @@
+# Tools:
+# GitHub Actions: For CI/CD automation.
+# ESLint: For JavaScript static code analysis with security rules.
+# Snyk: For dependency and container scanning.
+# GitHub Secret Scanning: To detect secrets in code.
+# Trivy: For Kubernetes manifest scanning.
+# AWS CLI: For deployment to EKS.
+
+# Security Policies:
+# Code must pass ESLint security rules with no critical violations.
+# Dependencies must have no vulnerabilities with a CVSS score > 6.
+# No secrets (e.g., AWS keys, tokens) are allowed in the repository.
+# Kubernetes manifests must comply with security best practices (e.g., no privileged containers).
+# Container images must be free of critical vulnerabilities.
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - feature/*
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '16'
+
+      - name: Install Dependencies
+        run: npm install
+
+      - name: Run ESLint with Security Rules
+        run: npx eslint . --ext .js,.jsx --rulesdir security-rules
+        env:
+          ESLINT_CONFIG: .eslintrc.json
+
+      - name: Run Snyk to Check Dependencies
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          command: test --severity-threshold=high
+
+      - name: Build Docker Image
+        run: docker build -t my-node-app:latest .
+
+      - name: Scan Docker Image with Snyk
+        uses: snyk/actions/docker@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          image: my-node-app:latest
+          args: --severity-threshold=critical
+
+      - name: Scan Kubernetes Manifests with Trivy
+        run: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+          trivy k8s --file k8s/deployment.yaml --severity HIGH,CRITICAL
+
+      - name: Push to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
+          docker tag my-node-app:latest ${{ secrets.DOCKER_USERNAME }}/my-node-app:latest
+          docker push ${{ secrets.DOCKER_USERNAME }}/my-node-app:latest
+
+  deploy:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Deploy to EKS
+        run: |
+          aws eks update-kubeconfig --name my-eks-cluster
+          kubectl apply -f k8s/deployment.yaml

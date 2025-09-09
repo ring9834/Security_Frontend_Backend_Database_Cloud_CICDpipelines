@@ -1,0 +1,92 @@
+## tools
+# Azure DevOps Pipelines: For CI/CD automation.
+# Checkov: For Infrastructure-as-Code (IaC) scanning.
+# Bandit: For Python static code analysis.
+# Dependabot: For dependency vulnerability scanning (integrated with Azure Repos).
+# Azure Key Vault: For secret management.
+# Trivy: For container image scanning (if deploying to Azure Container Instances).
+
+## Security Policies
+# All Python code must pass static analysis with no high-severity vulnerabilities.
+# Dependencies must have no known vulnerabilities above a defined severity threshold (e.g., CVSS score > 7).
+# IaC (e.g., Terraform) must comply with CIS benchmarks for Azure.
+# No secrets (e.g., API keys, passwords) are allowed in source code or build artifacts.
+# Container images must be scanned for vulnerabilities before deployment.
+
+trigger:
+  branches:
+    include:
+      - main
+      - feature/*
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  - name: PYTHON_VERSION
+    value: '3.9'
+  - name: AZURE_WEBAPP_NAME
+    value: 'my-flask-app'
+  - name: DOCKER_REGISTRY
+    value: 'myacr.azurecr.io'
+
+stages:
+  - stage: Build
+    jobs:
+      - job: BuildAndTest
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '$(PYTHON_VERSION)'
+              addToPath: true
+
+          - script: |
+              pip install bandit
+              bandit -r src --severity-level high --exit-zero
+            displayName: 'Run Bandit for Static Code Analysis'
+            continueOnError: false
+
+          - task: Bash@3
+            inputs:
+              targetType: 'inline'
+              script: |
+                pip install checkov
+                checkov -d . --framework terraform
+            displayName: 'Scan Terraform IaC with Checkov'
+
+          - task: AzureKeyVault@2
+            inputs:
+              azureSubscription: 'AzureServiceConnection'
+              keyVaultName: 'my-keyvault'
+              secretsFilter: '*'
+              runAsPreJob: true
+            displayName: 'Fetch Secrets from Azure Key Vault'
+
+          - script: |
+              docker build -t $(DOCKER_REGISTRY)/my-flask-app:latest .
+              trivy image --severity HIGH,CRITICAL $(DOCKER_REGISTRY)/my-flask-app:latest
+            displayName: 'Build and Scan Docker Image'
+
+          - task: Docker@2
+            inputs:
+              containerRegistry: 'AzureContainerRegistry'
+              repository: 'my-flask-app'
+              command: 'push'
+              tags: 'latest'
+            displayName: 'Push Docker Image to ACR'
+
+  - stage: Deploy
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployWebApp
+        environment: 'Production'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureWebAppContainer@1
+                  inputs:
+                    azureSubscription: 'AzureServiceConnection'
+                    appName: '$(AZURE_WEBAPP_NAME)'
+                    containers: '$(DOCKER_REGISTRY)/my-flask-app:latest'
+                  displayName: 'Deploy to Azure App Service'

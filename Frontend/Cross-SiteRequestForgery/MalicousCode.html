@@ -1,0 +1,11 @@
+
+<!-- User logs into a legitimate site (bank.com)
+Session cookie is stored in the browser
+User visits a malicious site while still logged in
+Malicious site contains code that sends requests to bank.com
+Browser automatically includes the session cookie with these requests
+Bank.com processes the requests as legitimate user actions -->
+
+<!-- Malicious page that triggers CSRF -->
+<img src="https://bank.com/transfer?amount=1000&to=attacker" 
+     width="0" height="0" />
